@@ -18,14 +18,19 @@ dependencies = [
 
 [project.optional-dependencies]
 agent = ["anthropic>=2.0"]
-dev = ["pytest>=7", "anthropic>=2.0"]
+web = ["anthropic>=2.0", "fastapi>=0.110", "uvicorn>=0.27"]
+dev = ["pytest>=7", "anthropic>=2.0", "fastapi>=0.110", "uvicorn>=0.27"]
 
 [project.scripts]
 roadroute = "roadroute.cli:main"
 erfaert = "erfaert.cli:main"
+erfaert-web = "erfaert.web.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"erfaert.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -5,7 +5,7 @@
 The repo holds two Python packages:
 
 - **`roadroute`**: condition-aware routing over Vegagerðin's road network, packaged as a tool for an LLM. No LLM dependency.
-- **`erfaert`**: the agent, a hand-written tool-use loop over the Claude API that calls `roadroute`, plus evals (`evals/`).
+- **`erfaert`**: the agent, a hand-written tool-use loop over the Claude API that calls `roadroute`, plus evals (`evals/`) and a web app (`erfaert-web`).
 
 ## roadroute
 
@@ -80,6 +80,84 @@ Each run prints the answer, then the tools used, token counts (read from the API
 - `roadroute` stays a plain library with no LLM dependency. It can be tested, reused, or wrapped in an MCP server without pulling in the Anthropic SDK: a plain `pip install -e .` installs no LLM dependency, and the `[agent]` extra adds it.
 - The dependency points one way: the agent imports the tools; the tools know nothing about the agent.
 - One repo, because the two change together (a tool output change usually needs a prompt change) and there is only one consumer. Splitting into two repos would add versioning work with no benefit yet.
+
+## Web app (`erfaert-web`)
+
+A single page where anyone can ask a question, served by a small FastAPI backend (`src/erfaert/web/`).
+
+```bash
+pip install -e ".[web]"
+erfaert-web                          # http://127.0.0.1:8000
+```
+
+On Windows, `scripts/dev-web.ps1` starts it even in a terminal opened before `ANTHROPIC_API_KEY` was saved with `setx`: it reads the saved key for that process only and never prints it.
+
+**How it works:**
+- `POST /api/ask` streams [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events). The agent loop takes an `on_event` callback, so the page can show "Checking road conditions", "Reading weather stations" and so on while the answer is worked out, then the answer itself. The agent runs in a worker thread and passes events through a queue.
+- The page is plain HTML, CSS and JavaScript with no build step and no framework, served from the same app.
+- **The answer is untrusted text.** Model output can quote text from the road feed (see the prompt-injection eval), so the page escapes everything first and only then turns a few markdown patterns (bold, lists) into HTML. Checked in the browser with `<img onerror>` and `<script>` in an answer: both come out as plain text.
+- Credits for every data source and a "not an official source" notice are on the page; errors never show internal details.
+
+**Cost guards.** Every question spends money from the owner's API key, so a public page needs limits. All are set with environment variables:
+
+| Guard | Default | Variable |
+|---|---|---|
+| Question length | 300 characters | `ERFAERT_MAX_QUESTION_CHARS` |
+| Questions per IP per hour | 20 | `ERFAERT_QUESTIONS_PER_HOUR` |
+| Daily budget (UTC day) | $1.00 | `ERFAERT_DAILY_BUDGET_USD` |
+| Reserved per question | $0.02 | `ERFAERT_RESERVE_PER_QUESTION_USD` |
+
+The budget reserves an amount before each run and settles it with the real cost (from the API's `usage`) afterwards, so parallel requests can't overshoot. A Haiku answer costs about $0.001-0.002, so $1 is roughly 500-1,000 questions a day. Behind a reverse proxy, set `ERFAERT_TRUST_FORWARDED_FOR=1` so the rate limit sees the client's address rather than the proxy's. The counters live in memory: they reset on restart and are per process, which is fine for one small server but not for several.
+
+Not done yet:
+- **Follow-up questions.** Each question is answered on its own; "what about tomorrow?" doesn't know the previous question.
+- **No front-end tests.** The markdown renderer is small and was checked by hand in the browser.
+
+### Deploying to Fly.io
+
+The `Dockerfile` builds a small image (Python 3.12 slim, non-root user, health check) with the prebuilt road network inside. `fly.toml` runs it on **one always-on machine**. That matters because the rate limit and daily budget live in memory: a second machine would double the budget, and a machine that stops and restarts would reset it.
+
+One-time setup (PowerShell):
+
+```bash
+iwr https://fly.io/install.ps1 -useb | iex
+```
+
+```bash
+fly auth signup
+```
+
+```bash
+fly launch --no-deploy --copy-config
+```
+
+`fly launch` reads `fly.toml` and offers to rename the app if `erfaert` is taken; the name becomes the URL (`https://<name>.fly.dev`).
+
+Set the API key as a secret, so it's stored by Fly and never in the repo or the image:
+
+```bash
+fly secrets set ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Deploy as a single machine (`--ha=false`; Fly otherwise starts two):
+
+```bash
+fly deploy --ha=false
+```
+
+After that, `fly deploy` ships each new version and `fly logs` shows each answer's time and cost.
+
+Before sharing the link, set a **monthly spend limit on the API key in the Anthropic Console**. It's the backstop if anything gets past the app's own daily budget, for example a restart resetting the counter.
+
+Settings that differ from local runs are in `fly.toml` under `[env]`. The rate limit reads `Fly-Client-IP`, which Fly's proxy sets to the real client address. To build and run the image locally instead, Docker needs to be in Linux containers mode:
+
+```bash
+docker build -t erfaert .
+```
+
+```bash
+docker run -p 8080:8080 -e ANTHROPIC_API_KEY erfaert
+```
 
 ## Weather along the route (`get_route_weather`)
 
@@ -284,7 +362,7 @@ What the evals don't cover yet:
 ## Tests
 
 ```bash
-pytest                                              # 221 unit tests (synthetic network, fake model, fake judge, mocked APIs), ~5 s
+pytest                                              # 237 unit tests (synthetic network, fake model, fake judge, mocked APIs, web API), ~5 s
 ROADROUTE_GEOMETRY_XML=path/to/faerdferlar2017_1.xml pytest   # + 8 integration tests on the real data
 ```
 
@@ -342,6 +420,12 @@ src/roadroute/
   service.py     RoutePlanner: the compact result
   weather.py     vedur.is observations, stations along the route, ice and gust flags
   forecast.py    xmlweather.vedur.is forecasts at each station's arrival time
+src/erfaert/web/
+  app.py         FastAPI: streaming /api/ask, rate limit, daily budget
+  static/        index.html, app.js, style.css (no build step)
+scripts/
+  dev-web.ps1    start the web app on Windows
+Dockerfile, fly.toml   container image and Fly.io config
   tools.py       tool schemas + Toolbox.call() that never raises
   cli.py         build / route / places
 src/erfaert/

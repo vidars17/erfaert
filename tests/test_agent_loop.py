@@ -236,3 +236,15 @@ def test_works_with_the_real_toolbox(network):
     assert not result.tool_calls[0].is_error
     assert payload["route_found"] is True
     assert payload["data_as_of"]["feed_generated"] == FEED_TIME.strftime("%Y-%m-%dT%H:%MZ")
+
+
+def test_progress_events():
+    events = []
+    agent, _ = make_agent([
+        reply("tool_use", tool_use("get_route_conditions", {"destination": "B"}, "tu_1")),
+        reply("end_turn", text("ok")),
+    ])
+    agent.run("q", on_event=events.append)
+    assert [e["type"] for e in events] == ["thinking", "tool_start", "tool_end", "thinking"]
+    assert events[1] == {"type": "tool_start", "name": "get_route_conditions", "input": {"destination": "B"}}
+    assert events[2]["is_error"] is False

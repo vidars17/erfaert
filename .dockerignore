@@ -1,0 +1,15 @@
+# Keep the image small and free of secrets: only what the Dockerfile copies is needed.
+.git
+.claude
+.env
+.env.*
+**/__pycache__
+**/*.egg-info
+.pytest_cache
+.venv
+venv
+tests
+evals
+scripts
+faerdferlar2017_1.xml
+data/network.json

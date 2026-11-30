@@ -163,7 +163,15 @@ class Agent:
 
     # -- the loop ------------------------------------------------------------------------
 
-    def run(self, question: str) -> AgentResult:
+    def run(self, question: str, on_event: Callable[[dict[str, Any]], None] | None = None) -> AgentResult:
+        """Answer one question. ``on_event`` receives progress events as the loop runs:
+
+        {"type": "thinking", "iteration": n}             before each model call
+        {"type": "tool_start", "name": ..., "input": ...} before a tool runs
+        {"type": "tool_end", "name": ..., "is_error": ..., "ms": ...}
+        A UI can show these while the answer is being worked out.
+        """
+        emit = on_event or (lambda event: None)
         started = time.perf_counter()
         usage = Usage()
         tool_calls: list[ToolCall] = []
@@ -193,6 +201,7 @@ class Agent:
             return result
 
         for iteration in range(1, self.config.max_iterations + 1):
+            emit({"type": "thinking", "iteration": iteration})
             response = self._create(messages)
             served_by = getattr(response, "model", None) or self.config.model
             if served_by not in models_used:
@@ -212,7 +221,13 @@ class Agent:
             )
 
             if response.stop_reason == "tool_use" and tool_blocks:
+                for block in tool_blocks:
+                    emit({"type": "tool_start", "name": block.name,
+                          "input": block.input if isinstance(block.input, dict) else {}})
                 calls = self._run_tools(iteration, tool_blocks)
+                for call in calls:
+                    emit({"type": "tool_end", "name": call.name, "is_error": call.is_error,
+                          "ms": round(call.duration_ms)})
                 tool_calls.extend(calls)
                 # All results go back in ONE user message, matched by tool_use_id.
                 messages.append(

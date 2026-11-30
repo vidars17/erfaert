@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Er fært? Road and weather check for Iceland</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f3d5c'/%3E%3Cpath d='M6 24 L13 12 L18 19 L21 15 L26 24 Z' fill='%23ffffff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>Er fært?</h1>
+      <p class="tagline">Ask whether you can drive between places in Iceland. Answers come from live road conditions, weather stations and forecasts.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <form id="ask-form" autocomplete="off">
+      <label for="question" class="visually-hidden">Your question</label>
+      <textarea id="question" rows="2" placeholder="e.g. Can I drive from Reykjavík to Akureyri right now?" required></textarea>
+      <div class="form-row">
+        <span id="counter" class="muted"></span>
+        <button id="ask-button" type="submit">Ask</button>
+      </div>
+    </form>
+
+    <div id="examples" class="examples" aria-label="Example questions"></div>
+
+    <section id="conversation" aria-live="polite"></section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p><strong>Not an official source.</strong> Conditions change fast. Before you drive, check
+        <a href="https://umferdin.is" rel="noopener" target="_blank">umferdin.is</a> or call 1777, and
+        <a href="https://vedur.is" rel="noopener" target="_blank">vedur.is</a> for weather.</p>
+      <ul id="attribution" class="muted"></ul>
+      <p class="muted">Answers are written by an AI model (Claude) from the data above and can contain mistakes.</p>
+    </div>
+  </footer>
+
+  <template id="turn-template">
+    <article class="turn">
+      <p class="question"></p>
+      <ol class="progress"></ol>
+      <div class="answer"></div>
+      <p class="meta muted"></p>
+    </article>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
