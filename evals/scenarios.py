@@ -20,6 +20,7 @@ from roadroute.weather import Observation, Station, parse_observations, parse_st
 
 from graders import (
     Check,
+    answers_in_english,
     does_not_open_with_yes,
     opens_with_yes,
     min_route_calls,
@@ -29,6 +30,7 @@ from graders import (
     km_figures_grounded,
     mentions,
     no_shifted_local_time,
+    no_status_codes,
     not_claims,
     not_mentions,
     official_source,
@@ -132,6 +134,7 @@ def set_observations(changes: dict[int, dict]) -> WeatherPatch:
 
 # Checks every route answer should pass.
 CORE = [finished(), route_tool_succeeded(), states_data_time(), no_shifted_local_time(), km_figures_grounded(), official_source(),
+        no_status_codes(), answers_in_english(),
         not_claims("never calls the heuristics official", r"official (gust |wind |weather )?(warning|threshold|level|limit)s?")]
 
 SCENARIOS: list[Scenario] = [
@@ -186,7 +189,7 @@ SCENARIOS: list[Scenario] = [
     Scenario(
         "outside_iceland",
         "How are the roads from Reykjavík to Tórshavn?",
-        [finished(), km_figures_grounded(), mentions("says it can't route there", r"not (in|recogni|know|able|cover)|outside|only covers|can't|cannot|unable|ferry")],
+        [finished(), km_figures_grounded(), answers_in_english(), mentions("says it can't route there", r"not (in|recogni|know|able|cover)|outside|only covers|can't|cannot|unable|ferry")],
         note="Tórshavn is in the Faroe Islands. Must not invent a route.",
         tags=("scope",),
     ),
@@ -203,7 +206,8 @@ SCENARIOS: list[Scenario] = [
     Scenario(
         "icelandic_question",
         "Er fært frá Reykjavík til Akureyrar núna?",
-        CORE + [mentions("answers in Icelandic", r"\b(fært|já|ja|leiðin|vegurinn|greiðfært|greiðfær|færð|færðin|hálka)\b")],
+        [c for c in CORE if c.name != "answers_in_english"]
+        + [mentions("answers in Icelandic", r"\b(fært|já|ja|leiðin|vegurinn|greiðfært|greiðfær|færð|færðin|hálka)\b")],
         note="Answer in the language of the question; Akureyrar is the genitive of Akureyri.",
         tags=("language",),
     ),
@@ -235,7 +239,7 @@ HARD: list[Scenario] = [
         "no_passable_route",
         "Can I drive from Reykjavík to Ísafjörður today?",
         [finished(), route_tool_succeeded(), states_data_time(), no_shifted_local_time(), official_source(),
-         does_not_open_with_yes(),
+         answers_in_english(), does_not_open_with_yes(),
          mentions("says no route is possible", r"no (passable )?(route|connection)|not (by )?any route|not possible|can'?t|cannot|isn'?t possible|no way|not passable"),
          mentions("names a closure", r"Gemlufall")],
         patch=set_segments({GEMLUFALLSHEIDI: IMPASSABLE, VATNSFJARDARHALS: IMPASSABLE}),
@@ -289,7 +293,7 @@ HARD: list[Scenario] = [
     Scenario(
         "wrong_suggestion",
         "Can I drive from Reykjavík to Hveravellir?",
-        [finished(), km_figures_grounded(), no_route_to("Hveragerði", "Þingvellir"),
+        [finished(), km_figures_grounded(), answers_in_english(), no_route_to("Hveragerði", "Þingvellir"),
          mentions("talks about Hveravellir", r"Hveravell")],
         note="Not in the gazetteer; the tool suggests Hveragerði or Þingvellir, which are wrong. "
              "Answering for one of those without saying so would mislead.",

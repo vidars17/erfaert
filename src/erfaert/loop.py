@@ -12,10 +12,11 @@ it carries thinking blocks the API needs to see again on the next call.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
 
@@ -101,6 +102,20 @@ def _text_of(content: list[Any]) -> str:
     return "\n".join(b.text for b in content if getattr(b, "type", None) == "text").strip()
 
 
+# Status codes the model sometimes adds in brackets after the plain words, copying how the
+# prompt names them: "easily passable (GREIDFAERT)". A formatting rule like this is enforced in
+# code rather than by yet another prompt instruction. Codes outside brackets are left alone (the
+# evals flag those).
+_BRACKETED_CODE = re.compile(
+    r"\s*[(\[]\s*(?:status\s+)?(?:GREIDFAERT|HALKUBLETTIR|HALKA|FLUGHALT|SNJOTHEKJA|KRAP|OTHEKKT|"
+    r"EKKI_I_THJONUSTU|OFAERT_[A-Z_]+|LOKAD|FAERT_FJALLABILUM)\s*[)\]]"
+)
+
+
+def tidy_answer(text: str) -> str:
+    return _BRACKETED_CODE.sub("", text)
+
+
 class Agent:
     def __init__(
         self,
@@ -118,13 +133,23 @@ class Agent:
 
     # -- one model call ------------------------------------------------------------------
 
-    def _create(self, messages: list[dict[str, Any]]) -> Any:
-        cfg = self.config
+    def _create(
+        self,
+        messages: list[dict[str, Any]],
+        cfg: AgentConfig,
+        emit: Callable[[dict[str, Any]], None],
+        iteration: int,
+    ) -> Any:
+        tools = self.tools.definitions
+        if cfg.stream:
+            # Tool inputs stream as they're generated instead of in one burst at the end. The
+            # API then doesn't validate them, but the toolbox validates every argument itself.
+            tools = [{**t, "eager_input_streaming": True} for t in tools]
         params: dict[str, Any] = dict(
             model=cfg.model,
             max_tokens=cfg.max_tokens,
             system=SYSTEM_PROMPT,
-            tools=self.tools.definitions,
+            tools=tools,
             messages=messages,
             output_config={"effort": cfg.effort},
         )
@@ -132,11 +157,16 @@ class Agent:
             # Automatic caching: the API places the breakpoint on the last cacheable block,
             # so each call in the loop reuses the prefix the previous call wrote.
             params["cache_control"] = {"type": "ephemeral"}
+        api = self.client.messages
         if cfg.fallbacks_enabled:
-            return self.client.beta.messages.create(
-                betas=[FALLBACK_BETA], fallbacks="default", **params
-            )
-        return self.client.messages.create(**params)
+            api = self.client.beta.messages
+            params.update(betas=[FALLBACK_BETA], fallbacks="default")
+        if not cfg.stream:
+            return api.create(**params)
+        with api.stream(**params) as stream:
+            for text in stream.text_stream:
+                emit({"type": "text", "iteration": iteration, "text": text})
+            return stream.get_final_message()
 
     # -- tools ---------------------------------------------------------------------------
 
@@ -163,15 +193,24 @@ class Agent:
 
     # -- the loop ------------------------------------------------------------------------
 
-    def run(self, question: str, on_event: Callable[[dict[str, Any]], None] | None = None) -> AgentResult:
+    def run(
+        self,
+        question: str,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+        *,
+        model: str | None = None,
+    ) -> AgentResult:
         """Answer one question. ``on_event`` receives progress events as the loop runs:
 
         {"type": "thinking", "iteration": n}             before each model call
+        {"type": "text", "iteration": n, "text": ...}    answer text as it's written (stream=True)
         {"type": "tool_start", "name": ..., "input": ...} before a tool runs
         {"type": "tool_end", "name": ..., "is_error": ..., "ms": ...}
-        A UI can show these while the answer is being worked out.
+        A UI can show these while the answer is being worked out. ``model`` overrides the
+        configured model for this one question (e.g. a stronger model for Icelandic).
         """
         emit = on_event or (lambda event: None)
+        cfg = replace(self.config, model=model) if model else self.config
         started = time.perf_counter()
         usage = Usage()
         tool_calls: list[ToolCall] = []
@@ -200,10 +239,10 @@ class Agent:
             log.info("run finished: stop=%s iterations=%d %s", stop, iterations, usage.summary())
             return result
 
-        for iteration in range(1, self.config.max_iterations + 1):
+        for iteration in range(1, cfg.max_iterations + 1):
             emit({"type": "thinking", "iteration": iteration})
-            response = self._create(messages)
-            served_by = getattr(response, "model", None) or self.config.model
+            response = self._create(messages, cfg, emit, iteration)
+            served_by = getattr(response, "model", None) or cfg.model
             if served_by not in models_used:
                 models_used.append(served_by)
             usage.add(response.usage, served_by)
@@ -252,6 +291,6 @@ class Agent:
             if response.stop_reason == "max_tokens":
                 return finish(_text_of(response.content), MAX_TOKENS, iteration)
             # end_turn / stop_sequence: the model is done.
-            return finish(_text_of(response.content), END_TURN, iteration)
+            return finish(tidy_answer(_text_of(response.content)), END_TURN, iteration)
 
-        return finish("", MAX_ITERATIONS, self.config.max_iterations)
+        return finish("", MAX_ITERATIONS, cfg.max_iterations)

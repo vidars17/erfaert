@@ -99,6 +99,8 @@ async function ask(question) {
   const decoder = new TextDecoder();
   let buffer = "";
   let toolRound = 0;
+  let streamed = "";        // answer text received so far, for the current model call
+  let streamIteration = 0;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -112,7 +114,25 @@ async function ask(question) {
       if (event.type === "thinking" && event.iteration > 1) {
         steps.start?.classList.add("done");
         addStep(`write${event.iteration}`, "Reading the results…");
+      } else if (event.type === "text") {
+        // The answer as it's being written. A new model call starts a fresh text.
+        if (event.iteration !== streamIteration) {
+          streamIteration = event.iteration;
+          streamed = "";
+          progress.querySelectorAll("li:not(.failed)").forEach((li) => li.classList.add("done"));
+          addStep(`writing${event.iteration}`, "Writing the answer…");
+        }
+        streamed += event.text;
+        answer.innerHTML = renderMarkdown(streamed);
+        answer.classList.add("streaming");
       } else if (event.type === "tool_start") {
+        if (streamed) {
+          // Text written before deciding to call more tools isn't the answer: clear it.
+          streamed = "";
+          answer.innerHTML = "";
+          answer.classList.remove("streaming");
+          steps[`writing${streamIteration}`]?.remove();
+        }
         steps.start?.classList.add("done");
         toolRound += 1;
         addStep(`${event.name}${toolRound}`, TOOL_LABELS[event.name] || `Running ${event.name}`);
@@ -121,8 +141,10 @@ async function ask(question) {
         steps[event.name]?.classList.add(event.is_error ? "failed" : "done");
       } else if (event.type === "answer") {
         progress.querySelectorAll("li:not(.failed)").forEach((li) => li.classList.add("done"));
-        answer.innerHTML = renderMarkdown(event.answer);
+        answer.classList.remove("streaming");
+        answer.innerHTML = renderMarkdown(event.answer);  // the final text is authoritative
         meta.textContent = `Answered in ${event.duration_s} s`;
+        meta.classList.add("fade-in");
       } else if (event.type === "error") {
         showError(answer, progress, event.message);
       }

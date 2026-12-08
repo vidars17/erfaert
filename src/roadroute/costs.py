@@ -30,6 +30,14 @@ _STATUS_MULTIPLIER = {
     "EKKI_I_THJONUSTU": 8.0,  # not in service; avoid unless nothing else reaches
 }
 _PLOW_MULTIPLIER = {
+    # Snow clearing frequency ("7X" = every day). A road cleared on fewer days is more often
+    # snowed in, so it costs more. Without this, a route over a 5-days-a-week mountain pass
+    # beat the daily-cleared main road just by being shorter.
+    "6X": 1.05,
+    "5X": 1.2,
+    "4X": 1.3,
+    "3X": 1.4,
+    "2X": 1.6,
     "EKKI_MOKAD": 2.0,   # not cleared
     "VOR_HAUST": 1.5,    # cleared in spring/autumn only
     "TILFALLANDI": 1.3,  # cleared ad hoc

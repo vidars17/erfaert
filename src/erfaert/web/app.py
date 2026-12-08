@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import queue
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -71,6 +72,22 @@ class Settings:
     # When set, that header wins. Only set it if the host's proxy overwrites the header.
     client_ip_header: str = os.environ.get("ERFAERT_CLIENT_IP_HEADER", "")
     attribution: list[str] = field(default_factory=list)
+    # Optional: a different model for questions in Icelandic (e.g. claude-sonnet-5-5, which
+    # writes more natural Icelandic at roughly 20x the cost of Haiku). Off by default.
+    model_icelandic: str = os.environ.get("ERFAERT_MODEL_IS", "")
+    reserve_icelandic_usd: float = _env_float("ERFAERT_RESERVE_IS_USD", 0.10)
+
+
+# Common Icelandic words, not letters: English questions are full of Icelandic place names
+# ("Is the road to Ísafjörður open?"), and those shouldn't go to the pricier model.
+_ICELANDIC_WORDS = re.compile(
+    r"\b(er|hvernig|hvort|fært|færð|færðin|frá|til|á|um|ég|mig|kemst|keyra|aka|núna|morgun|"
+    r"vegurinn|leiðin|hálka|ófært)\b", re.IGNORECASE)
+
+
+def is_icelandic(text: str) -> bool:
+    """Good enough to route a question: at least two common Icelandic words."""
+    return len(_ICELANDIC_WORDS.findall(text)) >= 2
 
 
 class RateLimiter:
@@ -175,7 +192,8 @@ def create_app(agent_factory: Callable[[], Agent], settings: Settings | None = N
             raise HTTPException(422, f"Keep the question under {settings.max_question_chars} characters.")
         if not limiter.allow(client_ip(request)):
             raise HTTPException(429, "That's a lot of questions. Try again in a little while.")
-        reserve = settings.reserve_per_question_usd
+        model = settings.model_icelandic if settings.model_icelandic and is_icelandic(question) else None
+        reserve = settings.reserve_icelandic_usd if model else settings.reserve_per_question_usd
         if not budget.reserve(reserve):
             raise HTTPException(503, "The service has used today's budget. Try again tomorrow.")
 
@@ -184,7 +202,7 @@ def create_app(agent_factory: Callable[[], Agent], settings: Settings | None = N
         def work() -> None:
             actual = 0.0
             try:
-                result = agent.run(question, on_event=events.put)
+                result = agent.run(question, on_event=events.put, model=model)
                 actual = result.usage.cost_usd
                 events.put({
                     "type": "answer",
@@ -245,7 +263,7 @@ def build_default_app() -> FastAPI:
             weather=RouteWeather(stations, Cached(fetch_latest, ttl_s=300)),
             forecast=RouteForecast(stations, CachedForecasts()),
         )
-        return Agent(anthropic.Anthropic(), toolbox, AgentConfig(model=model))
+        return Agent(anthropic.Anthropic(), toolbox, AgentConfig(model=model, stream=True))
 
     settings = Settings(attribution=[ROAD_ATTRIBUTION, WEATHER_ATTRIBUTION, FORECAST_ATTRIBUTION])
     return create_app(factory, settings)

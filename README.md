@@ -115,6 +115,32 @@ Not done yet:
 - **Follow-up questions.** Each question is answered on its own; "what about tomorrow?" doesn't know the previous question.
 - **No front-end tests.** The markdown renderer is small and was checked by hand in the browser.
 
+### First round of feedback from the live site
+
+A question in Icelandic, "Hvernig er að keyra frá Ísafirði til Reykjavíkur seinnipartinn?", showed four problems.
+
+**1. The route was not the one people drive.** The router chose the shortest route, over Dynjandisheiði (412 km). In winter most people take Djúpvegur over Steingrímsfjarðarheiði (456 km). The feed records how often each segment is cleared of snow (`7X` = every day, `5X` = five days a week), and the router ignored it. Fixes:
+- Roads cleared less often cost more (`5X` ×1.2 up to `2X` ×1.6). That alone doesn't flip this route, but it makes alternatives realistic: before, the Djúpvegur alternative cut across 53 km of roads cleared twice a week.
+- Results now include `route_summary` (the passes on the route, and which roads aren't cleared daily) and `alternative_route`: a genuinely different route at most 25% longer, found by penalising the chosen route's segments and searching again. For Ísafjörður it is Djúpvegur over Steingrímsfjarðarheiði, 43 km longer and cleared every day the whole way.
+- The prompt asks the agent to mention the alternative and how the two compare. Which route is better depends on the day: the first live answer pointed out that the daily-cleared route had 28 km rated extremely slippery (flughált) that afternoon.
+
+**2. Status codes in answers.** Answers said "GREIDFAERT" and "HALKA". Results now carry `status_meanings`: plain English and Icelandic words for each code, taken from the feed's own wording (the most common wording per code, since it varies by segment). The prompt says never to show codes. The model still sometimes added the code in brackets ("easily passable (GREIDFAERT)"), copying how the prompt names them, so the loop removes bracketed codes from the final answer in code (`tidy_answer`). A formatting rule like that is more reliable enforced than requested. A new check, `no_status_codes` (case-sensitive, since "krap" and "hálka" are ordinary Icelandic words), runs on every scenario.
+
+**3. Sloppy Icelandic.** Mostly the prompt's fault: it told the model to write times as "13:11 (Iceland time)", and it used codes, both of which leaked into Icelandic answers. The prompt now has Icelandic-specific rules (inflected place names, "kl. 13:11", the usual road words). The same live question, compared:
+
+| | Haiku 5.5 | Sonnet 5.5 |
+|---|---|---|
+| Cost | $0.0022 | $0.045 (~20x) |
+| Icelandic | natural, a few clumsy phrases | richer and more idiomatic |
+
+Haiku stays the default. Setting `ERFAERT_MODEL_IS=claude-sonnet-5-5` sends questions in Icelandic to Sonnet (with a larger budget reservation, `ERFAERT_RESERVE_IS_USD`). Language is detected from common Icelandic words, not letters: "Is the road to Ísafjörður open?" is English, despite the ð.
+
+**An eval caught a regression from fix 3.** The first version of the Icelandic rules included example phrases ("Já, en farðu varlega"), and Haiku started answering English questions in Icelandic: 6 of 63 runs. A new `answers_in_english` check now runs on every English scenario. Describing the style instead of quoting example phrases brought it to 0 of 60.
+
+**4. The page.** The question box sat right against the header: a CSS bug, because `main` also had the `.wrap` class, whose `padding: 0 1rem` overrode the top padding. The answer now streams in as it is written, with a blinking cursor, like chat interfaces do. The loop can stream each model call (`AgentConfig(stream=True)`, used by the web app) and sends `text` events. Text written before the model decides to call more tools is cleared, and the final `answer` event is the authoritative version. Cards fade in, with motion turned off for users who ask their system for reduced motion.
+
+Evals after all four fixes (Haiku, 21 scenarios x 3): 61/63 with the answer cleanup. The two remaining misses are known: a highlands answer that sometimes leaves out the blocked shortcut, now that the result also carries an alternative route, and the rare "14:11" time shift.
+
 ### Deploying to Fly.io
 
 The `Dockerfile` builds a small image (Python 3.12 slim, non-root user, health check) with the prebuilt road network inside. `fly.toml` runs it on **one always-on machine**. That matters because the rate limit and daily budget live in memory: a second machine would double the budget, and a machine that stops and restarts would reset it.
@@ -364,7 +390,7 @@ What the evals don't cover yet:
 ## Tests
 
 ```bash
-pytest                                              # 237 unit tests (synthetic network, fake model, fake judge, mocked APIs, web API), ~5 s
+pytest                                              # 260 unit tests (synthetic network, fake model, fake judge, mocked APIs, web API), ~5 s
 ROADROUTE_GEOMETRY_XML=path/to/faerdferlar2017_1.xml pytest   # + 8 integration tests on the real data
 ```
 

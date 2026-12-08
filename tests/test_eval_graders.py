@@ -113,3 +113,23 @@ def test_not_claims_ignores_negated_sentences(answer, ok):
     from graders import not_claims
     check = not_claims("x", r"roads? will be open|official (warning|threshold)s?")
     assert check(run(answer))[0] is ok
+
+
+@pytest.mark.parametrize("answer, ok", [
+    ("All segments are easily passable.", True),
+    ("All segments are GREIDFAERT.", False),
+    ("Það er krap og hálka á Holtavörðuheiði.", True),
+    ("Staðan er HALKA á heiðinni.", False),
+])
+def test_no_status_codes(answer, ok):
+    from graders import no_status_codes
+    assert no_status_codes()(run(answer))[0] is ok
+
+
+@pytest.mark.parametrize("answer, ok", [
+    ("Yes, the road from Reykjavík to Akureyri is open, and Holtavörðuheiði is easily passable.", True),
+    ("Já, en farðu varlega. Leiðin er greiðfær og hálka er á Holtavörðuheiði.", False),
+])
+def test_answers_in_english(answer, ok):
+    from graders import answers_in_english
+    assert answers_in_english()(run(answer))[0] is ok

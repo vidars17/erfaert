@@ -16,12 +16,16 @@ class FakeAgent:
     def __init__(self, answer="**Yes.** Every segment is GREIDFAERT.", cost=0.001, fail=False):
         self.answer, self.cost, self.fail = answer, cost, fail
         self.questions = []
+        self.models = []
 
-    def run(self, question, on_event=None):
+    def run(self, question, on_event=None, model=None):
         self.questions.append(question)
+        self.models.append(model)
         on_event({"type": "thinking", "iteration": 1})
         on_event({"type": "tool_start", "name": "get_route_conditions", "input": {}})
         on_event({"type": "tool_end", "name": "get_route_conditions", "is_error": False, "ms": 120})
+        on_event({"type": "thinking", "iteration": 2})
+        on_event({"type": "text", "iteration": 2, "text": self.answer[:5]})
         if self.fail:
             raise RuntimeError("API exploded with a secret stack trace")
         usage = Usage(cost_usd=self.cost)
@@ -60,7 +64,7 @@ def test_ask_streams_progress_then_the_answer():
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     got = events(response)
-    assert [e["type"] for e in got] == ["thinking", "tool_start", "tool_end", "answer"]
+    assert [e["type"] for e in got] == ["thinking", "tool_start", "tool_end", "thinking", "text", "answer"]
     assert got[-1]["answer"].startswith("**Yes.**")
     assert got[-1]["tools"] == ["get_route_conditions"] and got[-1]["duration_s"] == 1.2
     assert agent.questions == ["Can I drive to Akureyri?"], "question is trimmed"
@@ -145,3 +149,28 @@ def test_budget_resets_each_day_and_settles_actual_cost():
     assert budget.reserve(0.9) and not budget.reserve(0.1)
     day["d"] = datetime(2026, 12, 1, tzinfo=timezone.utc)
     assert budget.spent == 0.0 and budget.reserve(0.9)
+
+
+def test_icelandic_questions_can_use_another_model():
+    c, agent = client(model_icelandic="claude-sonnet-5-5")
+    c.post("/api/ask", json={"question": "Er fært frá Akureyri til Húsavíkur?"})
+    c.post("/api/ask", json={"question": "Can I drive to Vík?"})
+    assert agent.models == ["claude-sonnet-5-5", None]
+
+
+def test_without_the_setting_every_question_uses_the_default_model():
+    c, agent = client()
+    c.post("/api/ask", json={"question": "Er fært til Ísafjarðar?"})
+    assert agent.models == [None]
+
+
+@pytest.mark.parametrize("question, icelandic", [
+    ("Er fært frá Akureyri til Húsavíkur?", True),
+    ("Hvernig er að keyra til Reykjavíkur?", True),
+    ("Can I drive from Reykjavik to Akureyri?", False),
+    ("Is the road to Ísafjörður open?", False),  # Icelandic place names alone don't count
+    ("Kemst ég til Ísafjarðar núna?", True),
+])
+def test_is_icelandic(question, icelandic):
+    from erfaert.web.app import is_icelandic
+    assert is_icelandic(question) is icelandic

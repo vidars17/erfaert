@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
+import re
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -18,6 +20,20 @@ NO_DATA = "NO_DATA"
 _USABLE_MULTIPLIER = 3.0
 # Detours around penalised (open) roads shorter than this aren't worth a sentence in the answer.
 _MIN_REPORTED_DETOUR_KM = 1.0
+# Alternative routes: search again with the chosen route's segments this much more expensive,
+# and report the result if it is at most 25% longer and shares at most half its length.
+_ALT_PENALTY = 1.5
+_ALT_MAX_RATIO = 1.25
+_ALT_MAX_SHARED = 0.5
+# Whole words naming passes and tunnels: Holtavörðuheiði, Ódrjúgsháls, Vatnsskarð, Hvalfjarðargöng...
+_PASS_WORDS = re.compile(r"\b\w*(?:heiði|háls|skarð|göng|brekka|fjall)\b", re.IGNORECASE)
+PLOW_TEXT = {
+    "7X": "every day", "6X": "6 days a week", "5X": "5 days a week", "4X": "4 days a week",
+    "3X": "3 days a week", "2X": "2 days a week", "TILFALLANDI": "when needed",
+    "EKKI_MOKAD": "not cleared", "VOR_HAUST": "spring and autumn only",
+    "FLUGMOKSTUR": "for scheduled flights", "UMSJON_SVEITARFELAG": "by the municipality",
+    "VANTAR": "unknown",
+}
 _NOTES = [
     "All times are UTC, which is also Iceland's local time (no daylight saving): 13:11Z is 13:11 in Iceland.",
     "Current conditions only, not a forecast; they can change within hours.",
@@ -192,12 +208,19 @@ class RoutePlanner:
                 issues.append(issue)
 
         oldest, newest = snapshot.registered_range(segment_ids)
+        alternative = self._alternative(model, snapshot, start, goal, route)
         result.update(
             total_km=round(route.length_m / 1000, 1),
             segment_count=len(rows),
+            route_summary=self._summary(route, snapshot),
             issues=issues,
             segment_columns=["name", "km", "status"],
             segments=rows,
+        )
+        if alternative:
+            result["alternative_route"] = alternative
+        result.update(
+            status_meanings=self._status_meanings(route, alternative, snapshot),
             data_as_of={
                 "feed_generated": _iso(snapshot.generated_at),
                 "oldest_segment_registered": _iso(oldest),
@@ -206,6 +229,87 @@ class RoutePlanner:
             notes=notes,
         )
         return result
+
+    # -- route descriptions -------------------------------------------------------------------
+
+    def _name(self, seg: int, snapshot: ConditionsSnapshot) -> str:
+        info = self.network.seg_info[seg]
+        cond = snapshot.get(info.id)
+        return cond.name if cond else info.name
+
+    def _summary(self, route: Route, snapshot: ConditionsSnapshot) -> dict[str, Any]:
+        """Passes on the route and how often its roads are cleared of snow."""
+        via: list[str] = []
+        daily_m, less_often = 0.0, []
+        for leg in route.legs:
+            name = self._name(leg.segment_idx, snapshot)
+            # "Vestfjarðavegur: Dynjandisheiði" -> "Dynjandisheiði"; "Dýrafjarðargöng - Þingeyrarvegur"
+            # -> "Dýrafjarðargöng" (several segments of one tunnel or pass become one entry).
+            for word in _PASS_WORDS.findall(name):
+                if word not in via:
+                    via.append(word)
+            cond = snapshot.get(self.network.seg_info[leg.segment_idx].id)
+            rule = cond.plow_rule if cond else None
+            if rule == "7X":
+                daily_m += leg.length_m
+            elif rule and leg.length_m >= 2000:
+                less_often.append((leg.length_m, name, rule))
+        less_often.sort(reverse=True)
+        return {
+            "via": via[:8],
+            "snow_clearing": {
+                "daily_km": round(daily_m / 1000),
+                "not_daily": [
+                    {"segment": name, "km": round(m / 1000, 1), "cleared": PLOW_TEXT.get(rule, rule)}
+                    for m, name, rule in less_often[:5]
+                ],
+            },
+        }
+
+    def _alternative(self, model, snapshot: ConditionsSnapshot, start: int, goal: int,
+                     route: Route) -> dict[str, Any] | None:
+        """A genuinely different route that is not much longer, if there is one.
+
+        Found by making the chosen route's segments more expensive and searching again. Shown so
+        the agent can mention, for example, the daily-cleared road a local would take when the
+        shortest route crosses a pass that is cleared only on weekdays.
+        """
+        multipliers = [model.multiplier(info.road_no, snapshot.get(info.id)) for info in self.network.seg_info]
+        chosen = {leg.segment_idx for leg in route.legs}
+        penalised = [m * _ALT_PENALTY if (m is not None and i in chosen) else m for i, m in enumerate(multipliers)]
+        alt = shortest_route(self.network, start, goal, penalised)
+        if alt is None or route.length_m <= 0:
+            return None
+        shared = sum(leg.length_m for leg in alt.legs if leg.segment_idx in chosen)
+        if alt.length_m > route.length_m * _ALT_MAX_RATIO or shared > alt.length_m * _ALT_MAX_SHARED:
+            return None
+        statuses: dict[str, float] = {}
+        for leg in alt.legs:
+            cond = snapshot.get(self.network.seg_info[leg.segment_idx].id)
+            code = cond.status if cond else NO_DATA
+            statuses[code] = statuses.get(code, 0.0) + leg.length_m / 1000
+        return {
+            "total_km": round(alt.length_m / 1000, 1),
+            "extra_km": round((alt.length_m - route.length_m) / 1000, 1),
+            **self._summary(alt, snapshot),
+            "km_by_status": {code: round(km) for code, km in sorted(statuses.items(), key=lambda kv: -kv[1])},
+        }
+
+    def _status_meanings(self, route: Route, alternative: dict | None,
+                         snapshot: ConditionsSnapshot) -> dict[str, dict[str, str]]:
+        """Plain words for each status code in the result, in English and Icelandic, from the feed.
+
+        The feed's wording varies per segment ("Slippery", "Spots of ice/snowshowers" for HALKA),
+        so each code gets its most common wording. The model uses these instead of showing codes.
+        """
+        wanted = {snapshot.get(self.network.seg_info[leg.segment_idx].id).status
+                  for leg in route.legs if snapshot.get(self.network.seg_info[leg.segment_idx].id)}
+        wanted |= set((alternative or {}).get("km_by_status", {})) - {NO_DATA}
+        counts: dict[str, Counter] = {code: Counter() for code in wanted}
+        for cond in snapshot.by_segment.values():
+            if cond.status in counts:
+                counts[cond.status][(cond.description_en or cond.status, cond.description_is or cond.status)] += 1
+        return {code: dict(zip(("en", "is"), c.most_common(1)[0][0])) for code, c in counts.items() if c}
 
     @staticmethod
     def _issue(name: str, km: float, cond: Condition | None, kind: str) -> dict[str, Any] | None:

@@ -23,9 +23,14 @@ header { background: var(--brand); color: #fff; padding: 1.75rem 0 1.5rem; }
 header h1 { margin: 0; font-size: 2rem; letter-spacing: 0.01em; }
 .tagline { margin: 0.35rem 0 0; opacity: 0.9; }
 
-main { padding: 1.5rem 1rem 2rem; }
+/* main also has .wrap, whose "padding: 0 1rem" would otherwise win and glue the form to the header. */
+main.wrap { padding-top: 1.75rem; padding-bottom: 2rem; }
 
-form { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem; }
+form {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem;
+  box-shadow: 0 1px 3px rgba(15, 61, 92, 0.08);
+}
+form:focus-within { border-color: var(--accent); }
 textarea {
   width: 100%; border: 0; resize: vertical; font: inherit; font-size: 1.05rem;
   padding: 0.25rem; outline: none; background: transparent; color: inherit;
@@ -45,7 +50,23 @@ button:focus-visible, textarea:focus-visible, .chip:focus-visible { outline: 3px
 }
 .chip:hover { border-color: var(--accent); }
 
-.turn { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
+.turn {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 1rem;
+  animation: fade-in 0.25s ease-out;
+}
+.fade-in { animation: fade-in 0.4s ease-out; }
+@keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* A blinking cursor after the text while the answer is being written. */
+.answer.streaming > :last-child::after {
+  content: ""; display: inline-block; width: 0.5em; height: 1.05em; margin-left: 2px;
+  vertical-align: text-bottom; background: var(--accent); animation: blink 1s steps(2, start) infinite;
+}
+@keyframes blink { to { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) {
+  .turn, .fade-in { animation: none; }
+  .answer.streaming > :last-child::after { animation: none; }
+}
 .question { font-weight: 600; margin: 0 0 0.5rem; }
 .progress { list-style: none; margin: 0 0 0.5rem; padding: 0; font-size: 0.9rem; color: var(--muted); }
 .progress li::before { content: "• "; }

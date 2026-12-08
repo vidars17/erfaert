@@ -54,7 +54,10 @@ def test_side_roads_and_unploughed_roads_cost_more():
     assert STANDARD.multiplier(None, ok) == 1.0
     unploughed = make_condition(S1, plow_rule="EKKI_MOKAD")
     assert STANDARD.multiplier("1", unploughed) == pytest.approx(2.0)
-    assert STANDARD.multiplier("1", make_condition(S1, plow_rule="2X")) == 1.0
+    # Clearing frequency: every day is free; fewer days cost more (the Ísafjörður route fix).
+    assert STANDARD.multiplier("1", make_condition(S1, plow_rule="7X")) == 1.0
+    assert STANDARD.multiplier("1", make_condition(S1, plow_rule="5X")) == pytest.approx(1.2)
+    assert STANDARD.multiplier("1", make_condition(S1, plow_rule="2X")) == pytest.approx(1.6)
 
 
 def test_winter_codes_are_known_cautions():

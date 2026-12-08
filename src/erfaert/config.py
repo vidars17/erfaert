@@ -26,6 +26,9 @@ class AgentConfig:
     max_parallel_tools: int = 4
     use_fallbacks: bool = True
     prompt_caching: bool = True
+    # Stream each response and report text as it is written ({"type": "text"} events), so a
+    # UI can show the answer appearing. Off for the CLI and evals, which only need the result.
+    stream: bool = False
 
     @property
     def fallbacks_enabled(self) -> bool:

@@ -240,3 +240,33 @@ def not_claims(name: str, pattern: str) -> Check:
         return True, "not asserted"
 
     return Check(name, fn)
+
+
+_RAW_CODES = re.compile(
+    r"\b(GREIDFAERT|HALKUBLETTIR|HALKA|FLUGHALT|SNJOTHEKJA|KRAP|OTHEKKT|EKKI_I_THJONUSTU|"
+    r"OFAERT_\w+|LOKAD|FAERT_FJALLABILUM)\b"
+)  # case-sensitive: "krap" and "hálka" are ordinary Icelandic words
+
+
+def no_status_codes() -> Check:
+    """The answer uses plain words, not the feed's status codes."""
+
+    def fn(r: AgentResult) -> tuple[bool, str]:
+        found = sorted(set(_RAW_CODES.findall(r.answer)))
+        return not found, f"codes shown: {found}" if found else "no codes"
+
+    return Check("no_status_codes", fn)
+
+
+_IS_WORDS = re.compile(r"\b(og|er|en|eru|að|á|til|frá|leiðin|vegurinn|farðu|varlega|hálka|greiðfær\w*)\b", re.IGNORECASE)
+_EN_WORDS = re.compile(r"\b(the|and|is|are|to|from|road|route|with|check)\b", re.IGNORECASE)
+
+
+def answers_in_english() -> Check:
+    """An English question gets an English answer (Icelandic words in place names are fine)."""
+
+    def fn(r: AgentResult) -> tuple[bool, str]:
+        en, is_ = len(_EN_WORDS.findall(r.answer)), len(_IS_WORDS.findall(r.answer))
+        return en > is_, f"{en} English vs {is_} Icelandic function words"
+
+    return Check("answers_in_english", fn)

@@ -141,3 +141,35 @@ def test_tool_rejects_non_numeric_axle_load(network, bad):
     out = json.loads(_toolbox(network, make_snapshot()).call(
         "get_route_conditions", {"origin": "Aville", "destination": "Cville", "max_axle_tonnes": bad}))
     assert out["error"] == "invalid_arguments"
+
+
+# -- route summary, alternative route, status meanings -------------------------------------------
+
+def test_route_summary_lists_snow_clearing_that_is_not_daily(network):
+    snapshot = make_snapshot({S2: {"plow_rule": "5X"}})
+    summary = plan(network, snapshot)["route_summary"]
+    assert summary["snow_clearing"]["daily_km"] == 10, "the other main-line segment is cleared daily (7X)"
+    (not_daily,) = summary["snow_clearing"]["not_daily"]
+    assert not_daily["segment"] == "Hringvegur: B - C" and not_daily["cleared"] == "5 days a week"
+
+
+def test_alternative_route_is_reported_when_close_enough(network, monkeypatch):
+    import roadroute.service as service
+    assert "alternative_route" not in plan(network, make_snapshot()), "the bypass is 56% longer"
+    monkeypatch.setattr(service, "_ALT_MAX_RATIO", 2.0)
+    # With the default 1.5x penalty the 20 km main line (cost 30) still beats the side-road bypass
+    # (31.2 km x 1.1 = 34.3), so the search finds the same route and reports nothing.
+    monkeypatch.setattr(service, "_ALT_PENALTY", 2.0)
+    alt = plan(network, make_snapshot())["alternative_route"]
+    assert alt["total_km"] == pytest.approx(31.2, abs=0.2) and alt["extra_km"] == pytest.approx(11.2, abs=0.2)
+    assert alt["km_by_status"] == {"GREIDFAERT": 31}
+
+
+def test_status_meanings_use_the_feeds_most_common_wording(network):
+    snapshot = make_snapshot({
+        S1: {"status": "HALKA", "description_en": "Slippery", "description_is": "Hált"},
+        S3: {"status": "HALKA", "description_en": "Slippery", "description_is": "Hált"},
+        S2: {"status": "HALKA", "description_en": "Spots of ice/snowshowers", "description_is": "Hált/éljagangur"},
+    })
+    meanings = plan(network, snapshot)["status_meanings"]
+    assert meanings == {"HALKA": {"en": "Slippery", "is": "Hált"}}

@@ -248,3 +248,60 @@ def test_progress_events():
     assert [e["type"] for e in events] == ["thinking", "tool_start", "tool_end", "thinking"]
     assert events[1] == {"type": "tool_start", "name": "get_route_conditions", "input": {"destination": "B"}}
     assert events[2]["is_error"] is False
+
+
+class FakeStream:
+    def __init__(self, response, chunks):
+        self.response, self.text_stream = response, iter(chunks)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return self.response
+
+
+def test_streaming_reports_text_as_it_is_written():
+    final = reply("end_turn", text("Yes, all clear."))
+    client = FakeClient([])
+    calls = []
+
+    def stream(**params):
+        calls.append(params)
+        return FakeStream(final, ["Yes, ", "all clear."])
+
+    client.messages.stream = stream
+    agent = Agent(client, FakeTools(), AgentConfig(stream=True), clock=lambda: NOW)
+    events = []
+    result = agent.run("q", on_event=events.append)
+    assert [e["text"] for e in events if e["type"] == "text"] == ["Yes, ", "all clear."]
+    assert result.answer == "Yes, all clear."
+    assert calls[0]["tools"][0]["eager_input_streaming"] is True
+
+
+def test_model_can_be_overridden_per_question():
+    agent, client = make_agent([reply("end_turn", text("ok"), model="claude-sonnet-5-5")])
+    result = agent.run("Er fært?", model="claude-sonnet-5-5")
+    params = client.messages.calls[0]
+    assert params["model"] == "claude-sonnet-5-5" and params["fallbacks"] == "default"
+    assert result.models_used == ["claude-sonnet-5-5"]
+    assert agent.config.model == "claude-haiku-5-5", "the agent's own config is unchanged"
+
+
+@pytest.mark.parametrize("raw, tidy", [
+    ("Every segment is easily passable (GREIDFAERT), and cleared daily.", "Every segment is easily passable, and cleared daily."),
+    ("Hált (HALKA) á heiðinni.", "Hált á heiðinni."),
+    ("Status [OFAERT_VEDUR] means impassable.", "Status means impassable."),
+    ("The road is easily passable.", "The road is easily passable."),
+])
+def test_tidy_answer_removes_bracketed_codes(raw, tidy):
+    from erfaert.loop import tidy_answer
+    assert tidy_answer(raw) == tidy
+
+
+def test_final_answer_is_tidied():
+    agent, _ = make_agent([reply("end_turn", text("Yes. Every segment is easily passable (GREIDFAERT)."))])
+    assert agent.run("q").answer == "Yes. Every segment is easily passable."
