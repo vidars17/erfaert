@@ -1,39 +1,38 @@
-# Fly.io config for the erfaert web app. See README, "Deploying to Fly.io".
-# The app name must be unique on Fly; `fly launch` offers to change it if "erfaert" is taken.
-app = "erfaert"
-primary_region = "lhr"  # London: close to Iceland's data sources
+# fly.toml app configuration file generated for erfaert on 2026-12-08T13:04:20Z
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+
+app = 'erfaert'
+primary_region = 'lhr'
 
 [build]
-  dockerfile = "Dockerfile"
+  dockerfile = 'Dockerfile'
 
 [env]
-  # Fly's proxy sets Fly-Client-IP to the real client address; the rate limit uses it.
-  ERFAERT_CLIENT_IP_HEADER = "fly-client-ip"
-  ERFAERT_DAILY_BUDGET_USD = "1.00"
-  ERFAERT_QUESTIONS_PER_HOUR = "20"
-  # ANTHROPIC_API_KEY is a secret: set it with `fly secrets set`, never here.
+  ERFAERT_CLIENT_IP_HEADER = 'fly-client-ip'
+  ERFAERT_DAILY_BUDGET_USD = '1.00'
+  ERFAERT_QUESTIONS_PER_HOUR = '20'
 
 [http_service]
   internal_port = 8080
   force_https = true
-  # Exactly one always-on machine: the rate limit and daily budget live in memory, so a
-  # second machine would double the budget, and stopping the machine would reset it.
-  auto_stop_machines = "off"
+  auto_stop_machines = 'off'
   auto_start_machines = true
   min_machines_running = 1
 
   [http_service.concurrency]
-    type = "requests"
-    soft_limit = 20
+    type = 'requests'
     hard_limit = 40
+    soft_limit = 20
 
   [[http_service.checks]]
-    method = "GET"
-    path = "/api/health"
-    interval = "30s"
-    timeout = "5s"
-    grace_period = "20s"
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '20s'
+    method = 'GET'
+    path = '/api/health'
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "512mb"
+  size = 'shared-cpu-1x'
+  memory = '512mb'

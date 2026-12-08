@@ -1,6 +1,8 @@
 # erfaert
 
-*"Er fært?"* means "Is it passable?" in Icelandic. It's the question people ask before driving in Iceland in winter, and the one this agent answers from live road data from Vegagerðin (the Icelandic Road and Coastal Administration).
+*"Er fært?"* means "Is it passable?" in Icelandic. It's the question people ask before driving in Iceland in winter, and the one this agent answers from live road data from Vegagerðin (the Icelandic Road and Coastal Administration), plus weather observations and forecasts from the Icelandic Met Office.
+
+**Try it: [erfaert.fly.dev](https://erfaert.fly.dev)**. Ask something like "Can I drive from Reykjavík to Akureyri right now?" or "How does Monday look for driving to Vík?". Answers take 5 to 10 seconds and cost about $0.002 each; the site has a daily budget.
 
 The repo holds two Python packages:
 
