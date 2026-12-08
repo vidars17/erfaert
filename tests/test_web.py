@@ -54,7 +54,8 @@ def test_page_and_static_files_are_served():
 
 def test_info_has_examples_limits_and_attribution():
     info = client(max_question_chars=200)[0].get("/api/info").json()
-    assert info["examples"] and info["max_question_chars"] == 200
+    assert info["examples"]["en"] and info["examples"]["is"] and info["max_question_chars"] == 200
+    assert info["languages"] == ["en", "is"]
     assert info["attribution"] == ["Road data: Vegagerðin, CC BY 4.0"]
 
 
@@ -174,3 +175,25 @@ def test_without_the_setting_every_question_uses_the_default_model():
 def test_is_icelandic(question, icelandic):
     from erfaert.web.app import is_icelandic
     assert is_icelandic(question) is icelandic
+
+
+def test_server_messages_follow_the_page_language():
+    c, _ = client(max_question_chars=10)
+    en = c.post("/api/ask", json={"question": "x" * 11})
+    is_ = c.post("/api/ask", json={"question": "x" * 11, "lang": "is"})
+    assert en.json()["detail"] == "Keep the question under 10 characters."
+    assert is_.json()["detail"] == "Hafðu spurninguna styttri en 10 stafi."
+
+
+def test_unknown_language_is_rejected():
+    assert client()[0].post("/api/ask", json={"question": "a", "lang": "de"}).status_code == 422
+
+
+def test_icelandic_error_event():
+    got = events(client(FakeAgent(fail=True))[0].post("/api/ask", json={"question": "a", "lang": "is"}))
+    assert got[-1] == {"type": "error", "message": "Eitthvað fór úrskeiðis hjá okkur. Reyndu aftur."}
+
+
+def test_page_has_the_language_toggle():
+    page = client()[0].get("/").text
+    assert 'data-lang="en" aria-pressed="true"' in page and 'data-lang="is"' in page

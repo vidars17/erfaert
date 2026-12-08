@@ -99,6 +99,7 @@ On Windows, `scripts/dev-web.ps1` starts it even in a terminal opened before `AN
 - The page is plain HTML, CSS and JavaScript with no build step and no framework, served from the same app.
 - **The answer is untrusted text.** Model output can quote text from the road feed (see the prompt-injection eval), so the page escapes everything first and only then turns a few markdown patterns (bold, lists) into HTML. Checked in the browser with `<img onerror>` and `<script>` in an answer: both come out as plain text.
 - Credits for every data source and a "not an official source" notice are on the page; errors never show internal details.
+- **English or Icelandic.** A switch in the header (EN | IS, English by default, remembered on the device) translates the page's own text, the example questions and the server's error messages. Answers aren't affected by it: the model answers in the language the question is written in. The data credits stay in English.
 
 **Cost guards.** Every question spends money from the owner's API key, so a public page needs limits. All are set with environment variables:
 
